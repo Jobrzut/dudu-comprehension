@@ -1,12 +1,21 @@
 from __future__ import annotations
 
 import html
+import logging
+import os
 import re
+import sys
 import unicodedata
 from dataclasses import dataclass, field
 from typing import Any, Iterable, Literal
 
 WordStatus = Literal["mature", "learning", "known", "unknown"]
+Mode = Literal["Mandarin", "Cantonese", "Space-Separated"]
+
+ADDON_DIR = os.path.dirname(os.path.abspath(__file__))
+VENDOR_DIR = os.path.join(ADDON_DIR, "vendor")
+USER_FILES_DIR = os.path.join(ADDON_DIR, "user_files")
+CANTONESE_DICT = os.path.join(ADDON_DIR, "data", "cantonese_words.txt")
 
 # CJK Unified Ideographs (+ Ext A), Compatibility Ideographs, and Ext B–F.
 _CJK_RE = re.compile("[㐀-鿿豈-﫿\U00020000-\U0002ffff]")
@@ -158,3 +167,106 @@ def decks_from_config(cfg: dict[str, Any]) -> list[str]:
     if isinstance(value, (list, tuple)):
         return [str(d) for d in value if str(d).strip()]
     return []
+
+
+# ---------------------------------------------------------------------------
+# Tokenization
+# ---------------------------------------------------------------------------
+
+_SPACE_WORD_RE = re.compile(r"\w+")
+
+
+@dataclass(frozen=True)
+class Token:
+    """A slice of the source text.
+
+    Joining ``text`` of all tokens reproduces the (newline-normalised) input,
+    so the reading view can be rebuilt verbatim. Only ``is_word`` tokens count
+    towards statistics.
+    """
+
+    text: str
+    start: int
+    is_word: bool
+
+
+def _is_word(s: str) -> bool:
+    """True if ``s`` contains at least one letter (CJK ideographs are ``Lo``).
+
+    Whitespace, digits and CJK/ASCII punctuation are all non-letters.
+    """
+    return any(unicodedata.category(ch).startswith("L") for ch in s)
+
+
+def _ensure_vendor_path() -> None:
+    """Make vendored packages importable, also when run outside Anki."""
+    if VENDOR_DIR not in sys.path:
+        sys.path.insert(0, VENDOR_DIR)
+
+
+_tokenizers: dict[str, Any] = {}
+
+
+def _get_tokenizer(mode: Mode) -> Any:
+    """Return a lazily-built, cached jieba tokenizer for the given mode."""
+    if mode in _tokenizers:
+        return _tokenizers[mode]
+
+    _ensure_vendor_path()
+    import jieba
+
+    jieba.setLogLevel(logging.WARNING)
+    os.makedirs(USER_FILES_DIR, exist_ok=True)
+
+    # Own instance (not the global jieba.dt) so other add-ons are unaffected;
+    # keep jieba's prefix-dict cache inside user_files instead of $TMPDIR.
+    tokenizer = jieba.Tokenizer()
+    tokenizer.tmp_dir = USER_FILES_DIR
+    if mode == "Cantonese" and os.path.isfile(CANTONESE_DICT):
+        tokenizer.load_userdict(CANTONESE_DICT)
+    else:
+        tokenizer.initialize()
+
+    _tokenizers[mode] = tokenizer
+    return tokenizer
+
+
+def _tokenize_space_separated(text: str) -> list[Token]:
+    tokens: list[Token] = []
+    pos = 0
+    for m in _SPACE_WORD_RE.finditer(text):
+        if m.start() > pos:
+            tokens.append(Token(text[pos : m.start()], pos, False))
+        tokens.append(Token(m.group(), m.start(), _is_word(m.group())))
+        pos = m.end()
+    if pos < len(text):
+        tokens.append(Token(text[pos:], pos, False))
+    return tokens
+
+
+def _tokenize_jieba(text: str, mode: Mode) -> list[Token]:
+    tokenizer = _get_tokenizer(mode)
+    tokens: list[Token] = []
+    pos = 0
+    for piece in tokenizer.cut(text, HMM=True):
+        if not piece:
+            continue
+        tokens.append(Token(piece, pos, _is_word(piece)))
+        pos += len(piece)
+    return tokens
+
+
+def tokenize(text: str, mode: Mode = "Mandarin") -> list[Token]:
+    """Split ``text`` into a lossless token stream for the given language mode.
+
+    ``\\r\\n`` / ``\\r`` are normalised to ``\\n``; everything else (spaces,
+    punctuation, line breaks) is preserved as non-word tokens.
+    """
+    text = text.replace("\r\n", "\n").replace("\r", "\n")
+    if not text:
+        return []
+    if mode == "Space-Separated":
+        return _tokenize_space_separated(text)
+    if mode not in ("Mandarin", "Cantonese"):
+        raise ValueError(f"Unknown language mode: {mode!r}")
+    return _tokenize_jieba(text, mode)
