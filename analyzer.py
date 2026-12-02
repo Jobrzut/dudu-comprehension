@@ -2,12 +2,14 @@ from __future__ import annotations
 
 import html
 import logging
+import json
 import os
 import re
 import sys
 import unicodedata
 from dataclasses import dataclass, field
 from typing import Any, Iterable, Literal
+from collections import Counter
 
 WordStatus = Literal["mature", "learning", "known", "unknown"]
 Mode = Literal["Mandarin", "Cantonese", "Space-Separated"]
@@ -16,6 +18,41 @@ ADDON_DIR = os.path.dirname(os.path.abspath(__file__))
 VENDOR_DIR = os.path.join(ADDON_DIR, "vendor")
 USER_FILES_DIR = os.path.join(ADDON_DIR, "user_files")
 CANTONESE_DICT = os.path.join(ADDON_DIR, "data", "cantonese_words.txt")
+T2S_DICT = os.path.join(ADDON_DIR, "data", "t2s.json")
+
+_t2s_table: dict[int, str] | None = None
+_t2s_phrases: dict[str, str] = {}
+_t2s_phrase_re: re.Pattern[str] | None = None
+
+def _init_t2s() -> None:
+    """Lazily load Traditional -> Simplified character and phrase maps."""
+    global _t2s_table, _t2s_phrases, _t2s_phrase_re
+    if _t2s_table is not None:
+        return
+    if not os.path.isfile(T2S_DICT):
+        _t2s_table = {}
+        return
+    with open(T2S_DICT, encoding="utf-8") as f:
+        data = json.load(f)
+    _t2s_table = str.maketrans(data.get("chars", {}))
+    _t2s_phrases = data.get("phrases", {})
+    if _t2s_phrases:
+        ordered = sorted(_t2s_phrases, key=len, reverse=True)
+        _t2s_phrase_re = re.compile("(" + "|".join(map(re.escape, ordered)) + ")")
+
+
+def to_simplified(text: str) -> str:
+    """Convert Traditional Chinese to Simplified 1:1 (preserving string length)."""
+    _init_t2s()
+    if not _t2s_table:
+        return text
+    if _t2s_phrase_re is None:
+        return text.translate(_t2s_table)
+    parts = _t2s_phrase_re.split(text)
+    return "".join(
+        _t2s_phrases[p] if i % 2 else p.translate(_t2s_table)
+        for i, p in enumerate(parts)
+    )
 
 # CJK Unified Ideographs (+ Ext A), Compatibility Ideographs, and Ext B–F.
 _CJK_RE = re.compile("[㐀-鿿豈-﫿\U00020000-\U0002ffff]")
@@ -97,7 +134,11 @@ def _build_base_search(col: Any, decks: Iterable[str] | None, field_name: str) -
 
 
 def _collect_terms(
-    col: Any, query: str, field_name: str, lowercase: bool
+    col: Any,
+    query: str,
+    field_name: str,
+    lowercase: bool,
+    normalize_trad: bool = False,
 ) -> tuple[dict[str, int], int]:
     """Return ({term: first nid}, matched note count) for a search query."""
     nids = col.find_notes(query)
@@ -107,9 +148,10 @@ def _collect_terms(
         if field_name not in note:
             continue
         for term in _extract_terms(note[field_name], lowercase):
+            if normalize_trad:
+                term = to_simplified(term)
             terms.setdefault(term, nid)
     return terms, len(nids)
-
 
 def build_vocab_index(
     col: Any,
@@ -118,6 +160,7 @@ def build_vocab_index(
     *,
     split_mature_learning: bool = False,
     lowercase: bool = False,
+    normalize_trad: bool = False,
 ) -> VocabIndex:
     """Build known/mature/learning word sets from the collection.
 
@@ -130,7 +173,11 @@ def build_vocab_index(
     base = _build_base_search(col, decks, field_name)
 
     known_map, note_count = _collect_terms(
-        col, col.build_search_string(base, "-is:new"), field_name, lowercase
+        col,
+        col.build_search_string(base, "-is:new"),
+        field_name,
+        lowercase,
+        normalize_trad,
     )
     known = frozenset(known_map)
 
@@ -142,6 +189,7 @@ def build_vocab_index(
             col.build_search_string(base, f"prop:ivl>={MATURE_IVL}"),
             field_name,
             lowercase,
+            normalize_trad,
         )
         mature = frozenset(mature_map) & known
         learning = known - mature
@@ -157,7 +205,6 @@ def build_vocab_index(
         note_count=note_count,
         split_mature_learning=split_mature_learning,
     )
-
 
 def decks_from_config(cfg: dict[str, Any]) -> list[str]:
     """Normalise config["deck"] ("" / "Name" / ["A", "B"]) to a list."""
@@ -246,12 +293,16 @@ def _tokenize_space_separated(text: str) -> list[Token]:
 
 def _tokenize_jieba(text: str, mode: Mode) -> list[Token]:
     tokenizer = _get_tokenizer(mode)
+    seg_text = to_simplified(text) if mode == "Mandarin" else text
+    use_orig_slices = len(seg_text) == len(text)
+
     tokens: list[Token] = []
     pos = 0
-    for piece in tokenizer.cut(text, HMM=True):
+    for piece in tokenizer.cut(seg_text, HMM=True):
         if not piece:
             continue
-        tokens.append(Token(piece, pos, _is_word(piece)))
+        out_piece = text[pos : pos + len(piece)] if use_orig_slices else piece
+        tokens.append(Token(out_piece, pos, _is_word(out_piece)))
         pos += len(piece)
     return tokens
 
@@ -270,3 +321,106 @@ def tokenize(text: str, mode: Mode = "Mandarin") -> list[Token]:
     if mode not in ("Mandarin", "Cantonese"):
         raise ValueError(f"Unknown language mode: {mode!r}")
     return _tokenize_jieba(text, mode)
+
+
+# --------------------------------------------------------------------------
+# Math
+# --------------------------------------------------------------------------
+
+def readability_tier(coverage_pct: float) -> str:
+    if coverage_pct >= 98.0:
+        return "Smooth Read"
+    if coverage_pct >= 95.0:
+        return "Good Study Challenge"
+    if coverage_pct >= 90.0:
+        return "Intensive Reading"
+    if coverage_pct >= 80.0:
+        return "Heavy Lookup"
+    return "Too Dense"
+
+
+@dataclass(frozen=True)
+class AnalyzedToken:
+    token: Token
+    status: WordStatus | Literal["non_word"]
+    known_chars_hint: bool = False
+
+
+@dataclass
+class AnalysisResult:
+    normalized_text: str
+    tokens: list[AnalyzedToken]
+    total_coverage: float
+    unique_coverage: float
+    readability_tier: str
+    top_unknowns: list[tuple[str, int]]
+    vocab: VocabIndex  # Kept so gui.py can read vocab.word_to_nid on click
+
+
+def analyze(
+    text: str,
+    mode: Mode = "Mandarin",
+    vocab: VocabIndex | None = None,
+    *,
+    normalize_trad: bool = False,
+) -> AnalysisResult:
+    vocab = vocab or VocabIndex()
+    lowercase = mode == "Space-Separated"
+    convert_trad = mode == "Mandarin" and normalize_trad
+
+    raw_tokens = tokenize(text, mode)
+    analyzed: list[AnalyzedToken] = []
+    unknown_counts: Counter[str] = Counter()
+    unknown_display: dict[str, str] = {}
+
+    total_words = 0
+    known_occurrences = 0.0
+    unique_words: set[str] = set()
+    unique_known: set[str] = set()
+    unique_half_known: set[str] = set()
+
+    for tok in raw_tokens:
+        if not tok.is_word:
+            analyzed.append(AnalyzedToken(tok, "non_word"))
+            continue
+
+        if lowercase:
+            lookup = tok.text.lower()
+        elif convert_trad:
+            lookup = to_simplified(tok.text)
+        else:
+            lookup = tok.text
+        
+        total_words += 1
+        unique_words.add(lookup)
+
+        status = vocab.status(lookup)
+        if status != "unknown":
+            known_occurrences += 1.0
+            unique_known.add(lookup)
+            analyzed.append(AnalyzedToken(tok, status))
+        else:
+            unknown_counts[lookup] += 1
+            unknown_display.setdefault(lookup, tok.text)
+            hint = len(lookup) >= 2 and all(ch in vocab.known_chars for ch in lookup)
+            if hint:
+                known_occurrences += 0.5
+                unique_half_known.add(lookup)
+            analyzed.append(AnalyzedToken(tok, "unknown", hint))
+
+    total_cov = (known_occurrences / total_words * 100.0) if total_words else 100.0
+    unique_weighted = len(unique_known) + 0.5 * len(unique_half_known)
+    unique_cov = (unique_weighted / len(unique_words) * 100.0) if unique_words else 100.0
+
+    return AnalysisResult(
+        normalized_text="".join(t.text for t in raw_tokens),
+        tokens=analyzed,
+        total_coverage=round(total_cov, 1),
+        unique_coverage=round(unique_cov, 1),
+        readability_tier=readability_tier(total_cov),
+        top_unknowns=[  
+            (unknown_display[key], count)
+            for key, count in unknown_counts.most_common(10)
+        ],
+        vocab=vocab,
+    )
