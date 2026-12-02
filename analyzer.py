@@ -302,7 +302,8 @@ def _tokenize_jieba(text: str, mode: Mode) -> list[Token]:
         if not piece:
             continue
         out_piece = text[pos : pos + len(piece)] if use_orig_slices else piece
-        tokens.append(Token(out_piece, pos, _is_word(out_piece)))
+        is_word = _is_word(out_piece) and bool(_CJK_RE.search(out_piece))
+        tokens.append(Token(out_piece, pos, is_word))
         pos += len(piece)
     return tokens
 
