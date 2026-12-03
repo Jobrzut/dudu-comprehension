@@ -3,6 +3,7 @@
 1. How much of the text they can already read (coverage percentages + readability rating).
 2. A color-coded reading view highlighting known words in green and unknown words in red (with an optional toggle to split Mature vs. Learning cards).
 3. One-click flashcard creation (with automatic source-sentence capture) for unknown words.
+4. One-click "Mark as Known" overrides for words the user already knows outside of Anki, saving them permanently and immediately recalculating comprehension scores.
 
 ---
 
@@ -14,7 +15,7 @@
 3. User pastes text and clicks **Analyze**.
 4. The UI renders summary charts, a ranked list of top unknown words, and the full annotated passage.
 5. While reading:
-   - Clicking an **unknown (red)** word opens Anki's native **Add Cards** dialog pre-filled with the word and the full sentence it appeared in.
+   - Clicking an unknown (red) word lets the user either open Anki's native Add Cards dialog (pre-filled with the word and full sentence) or click Mark as Known to save the word locally, turn all instances of it green, and immediately recalculate all scores.
    - Clicking a **known (green)** word opens Anki's **Card Browser** filtered to that existing note.
 
 ---
@@ -47,6 +48,11 @@
 - **High-Impact Unknowns Bar:** Ranked list of the top 5–10 unknown words sorted by frequency in the pasted text (e.g., `经济 ×7`).
 - **One-Click Sentence Mining:** Clicking a red word extracts the surrounding sentence (split on `。！？!?`) and calls `aqt.dialogs.open("AddCards", mw)` with both the target word and sentence fields pre-populated.
 - **Known-Character Hint:** Give unknown multi-character words a dashed red border if 100% of their individual characters already exist in the user's known character set.
+- **Manual "Mark as Known" Override & Live Recalculation:**
+  - Lets users dismiss false unknowns from the reading view popover or the High-Impact Unknowns bar.
+  - Saves overridden words by language mode in `user_files/known_overrides.json` and merges them into the known-word lookup set (counted as **Known**, or **Mature** when Split Mature vs. Learning is enabled) on subsequent analyses.
+  - Immediately turns all matching pills in the passage green, removes the word from the Top Unknowns list, and recalculates coverage percentages and the readability badge in-place without re-running tokenization.
+- **One-Click Sentence Mining:** Clicking a red word extracts the surrounding sentence (split on `。！？!?`) and calls `aqt.dialogs.open("AddCards", mw)` with both the target word and sentence fields pre-populated.
 - **Optional Simplified ↔ Traditional Matching:** Checkbox using a bundled character conversion map so Traditional cards match Simplified text (and vice versa).
 - **Theme Sync:** Automatically adapt CSS variables to Anki's light or dark mode (`aqt.theme.theme_manager.night_mode`).
 - Add **CC-CEDICT** (Mandarin) and **CC-Canto** (Cantonese) for words translations - while creating cards but also for inspecting in reading view.

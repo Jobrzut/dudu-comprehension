@@ -3,5 +3,6 @@
   "target_field": "Hanzi",
   "sentence_field": "Sentence",
   "mode": "Mandarin",
-  "split_mature_learning": false
+  "split_mature_learning": false,
+  "normalize_trad": false
 }

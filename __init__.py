@@ -6,7 +6,7 @@ import sys
 # Anki imports
 from aqt import gui_hooks, mw
 from aqt.qt import QAction
-from aqt.utils import qconnect, showInfo
+from aqt.utils import qconnect
 
 ADDON_DIR = os.path.dirname(os.path.abspath(__file__))
 VENDOR_DIR = os.path.join(ADDON_DIR, "vendor")
@@ -16,11 +16,7 @@ if VENDOR_DIR not in sys.path:
 
 
 def _open_analyzer() -> None:
-    try:
-        from .gui import open_analyzer_dialog
-    except ImportError:
-        showInfo("DuDu 读度 dialog is not implemented yet.")
-        return
+    from .gui import open_analyzer_dialog
 
     open_analyzer_dialog()
 

@@ -9,6 +9,7 @@ import sys
 import unicodedata
 from dataclasses import dataclass, field
 from typing import Any, Iterable, Literal
+from bisect import bisect_right
 from collections import Counter
 
 WordStatus = Literal["mature", "learning", "known", "unknown"]
@@ -358,6 +359,15 @@ class AnalysisResult:
     vocab: VocabIndex  # Kept so gui.py can read vocab.word_to_nid on click
 
 
+def lookup_key(text: str, mode: Mode, normalize_trad: bool = False) -> str:
+    """Key used to look a token up in the vocab index (and to identify it in the UI)."""
+    if mode == "Space-Separated":
+        return text.lower()
+    if mode == "Mandarin" and normalize_trad:
+        return to_simplified(text)
+    return text
+
+
 def analyze(
     text: str,
     mode: Mode = "Mandarin",
@@ -366,8 +376,6 @@ def analyze(
     normalize_trad: bool = False,
 ) -> AnalysisResult:
     vocab = vocab or VocabIndex()
-    lowercase = mode == "Space-Separated"
-    convert_trad = mode == "Mandarin" and normalize_trad
 
     raw_tokens = tokenize(text, mode)
     analyzed: list[AnalyzedToken] = []
@@ -385,13 +393,7 @@ def analyze(
             analyzed.append(AnalyzedToken(tok, "non_word"))
             continue
 
-        if lowercase:
-            lookup = tok.text.lower()
-        elif convert_trad:
-            lookup = to_simplified(tok.text)
-        else:
-            lookup = tok.text
-        
+        lookup = lookup_key(tok.text, mode, normalize_trad)
         total_words += 1
         unique_words.add(lookup)
 
@@ -425,3 +427,80 @@ def analyze(
         ],
         vocab=vocab,
     )
+
+
+# --------------------------------------------------------------------------
+# UI payload
+# --------------------------------------------------------------------------
+
+_CLOSERS = "”’」』）)\"'"
+_SENTENCE_RE = re.compile(
+    rf"[^。！？!?\n]+(?:[。！？!?]+[{re.escape(_CLOSERS)}]*)?|[。！？!?]+[{re.escape(_CLOSERS)}]*"
+)
+
+
+def sentence_spans(text: str) -> list[tuple[int, int]]:
+    """(start, end) spans of sentences, split after 。！？!? and on line breaks."""
+    return [(m.start(), m.end()) for m in _SENTENCE_RE.finditer(text)]
+
+
+def result_to_payload(
+    result: AnalysisResult, mode: Mode, normalize_trad: bool = False
+) -> dict[str, Any]:
+    """Serialise an AnalysisResult into a compact, JSON-ready dict for the web UI.
+
+    Word tokens are ``[text, status, hint, key, sentence_idx]``; everything
+    else is ``[text, "n"]``.
+    """
+    text = result.normalized_text
+    spans = sentence_spans(text)
+    starts = [s for s, _ in spans]
+
+    sentence_ids: dict[int, int] = {}  # span index -> payload sentence index
+    sentences: list[str] = []
+
+    def sentence_for(pos: int) -> int:
+        i = bisect_right(starts, pos) - 1
+        if i < 0 or pos >= spans[i][1]:
+            return -1
+        if i not in sentence_ids:
+            sentence_ids[i] = len(sentences)
+            sentences.append(text[spans[i][0] : spans[i][1]].strip())
+        return sentence_ids[i]
+
+    counts = {"known": 0, "mature": 0, "learning": 0, "unknown": 0, "hint": 0}
+    tokens: list[list[Any]] = []
+    for at in result.tokens:
+        tok = at.token
+        if at.status == "non_word":
+            tokens.append([tok.text, "n"])
+            continue
+        counts[at.status] += 1
+        if at.known_chars_hint:
+            counts["hint"] += 1
+        tokens.append(
+            [
+                tok.text,
+                at.status,
+                1 if at.known_chars_hint else 0,
+                lookup_key(tok.text, mode, normalize_trad),
+                sentence_for(tok.start),
+            ]
+        )
+
+    return {
+        "mode": mode,
+        "total_coverage": result.total_coverage,
+        "unique_coverage": result.unique_coverage,
+        "tier": result.readability_tier,
+        "top_unknowns": [
+            [word, count, lookup_key(word, mode, normalize_trad)]
+            for word, count in result.top_unknowns
+        ],
+        "counts": counts,
+        "total_words": sum(counts[k] for k in ("known", "mature", "learning", "unknown")),
+        "note_count": result.vocab.note_count,
+        "split": result.vocab.split_mature_learning,
+        "sentences": sentences,
+        "tokens": tokens,
+    }

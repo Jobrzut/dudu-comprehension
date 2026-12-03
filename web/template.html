@@ -1,0 +1,733 @@
+<!--
+  DuDu 读度 UI. Loaded by gui.py via AnkiWebView.stdHtml(); the init
+  placeholder in the #dudu-init script is replaced with JSON state (decks,
+  fields, config, theme). Opening this file directly in a browser falls back
+  to mock data so the layout can be checked without Anki.
+-->
+<style>
+  :root {
+    --bg: #f6f7f9;
+    --card: #ffffff;
+    --border: #e3e6eb;
+    --text: #1d2330;
+    --muted: #6b7280;
+    --accent: #3b6fd8;
+    --accent-text: #ffffff;
+    --track: #e8ebf0;
+
+    --known: #1f7a43;
+    --known-bg: rgba(31, 122, 67, 0.26);
+    --mature: var(--known);
+    --learning: #7ccf96;
+    --learning-bg: rgba(124, 207, 150, 0.34);
+    --hint: #e0b000;
+    --hint-text: #7a5c00;
+    --hint-bg: rgba(224, 176, 0, 0.24);
+    --caution: #d48a10;
+    --caution-bg: rgba(212, 138, 16, 0.16);
+    --unknown: #d64545;
+    --unknown-bg: rgba(214, 69, 69, 0.13);
+
+    --radius: 12px;
+    --cjk-font: "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC",
+      "Microsoft YaHei", "Source Han Sans SC", system-ui, sans-serif;
+  }
+
+  body.night-mode,
+  body.nightMode,
+  body.dudu-dark {
+    --bg: #2c2c2c;
+    --card: #303030;
+    --border: #3a3e47;
+    --text: #e6e8ec;
+    --muted: #9aa1ad;
+    --accent: #5b8cf0;
+    --track: #3a3e47;
+
+    --known: #3fae6c;
+    --known-bg: rgba(63, 174, 108, 0.34);
+    --learning: #9be3b1;
+    --learning-bg: rgba(155, 227, 177, 0.26);
+    --hint: #f2c94c;
+    --hint-text: #f2c94c;
+    --hint-bg: rgba(242, 201, 76, 0.2);
+    --caution: #f0a838;
+    --caution-bg: rgba(240, 168, 56, 0.2);
+    --unknown: #f06b6b;
+    --unknown-bg: rgba(240, 107, 107, 0.18);
+  }
+
+  html, body {
+    background: var(--bg);
+    color: var(--text);
+  }
+  body {
+    margin: 0;
+    padding: 0;
+    min-height: 100vh;
+    font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+    font-size: 14px;
+  }
+  #dudu {
+    max-width: 1100px;
+    margin: 0 auto;
+    padding: 16px 20px 40px;
+    box-sizing: border-box;
+  }
+  * { box-sizing: border-box; }
+
+  h1 {
+    font-size: 18px;
+    margin: 0 0 12px;
+    font-weight: 650;
+  }
+  h1 small { color: var(--muted); font-weight: 400; font-size: 13px; margin-left: 6px; }
+  h2 {
+    font-size: 12px;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--muted);
+    margin: 0 0 10px;
+    font-weight: 600;
+  }
+
+  .card {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 14px 16px;
+  }
+
+  /* ---------- settings ---------- */
+  .settings {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+    gap: 10px 14px;
+    align-items: end;
+  }
+  label.field { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted); }
+  select, .deck-picker summary {
+    font: inherit;
+    color: var(--text);
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 6px 8px;
+    min-height: 32px;
+    width: 100%;
+  }
+  .deck-picker { position: relative; }
+  .deck-picker summary {
+    list-style: none;
+    cursor: pointer;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .deck-picker summary::-webkit-details-marker { display: none; }
+  .deck-picker summary::after { content: "▾"; float: right; color: var(--muted); }
+  .deck-list {
+    position: absolute;
+    z-index: 10;
+    top: calc(100% + 4px);
+    left: 0;
+    width: max(100%, 320px);
+    max-height: 300px;
+    overflow: auto;
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 6px;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18);
+  }
+  .deck-list label {
+    display: flex;
+    gap: 6px;
+    align-items: center;
+    padding: 4px 6px;
+    border-radius: 6px;
+    color: var(--text);
+    cursor: pointer;
+    font-size: 13px;
+  }
+  .deck-list label:hover { background: var(--bg); }
+  .deck-list .clear { font-size: 12px; color: var(--accent); cursor: pointer; padding: 4px 6px; }
+
+  .toggles { display: flex; flex-wrap: wrap; gap: 6px 16px; grid-column: 1 / -1; }
+  .toggle { display: inline-flex; gap: 6px; align-items: center; cursor: pointer; font-size: 13px; }
+  .toggle.disabled { opacity: 0.45; cursor: default; }
+
+  textarea {
+    width: 100%;
+    min-height: 140px;
+    resize: vertical;
+    font: 16px/1.7 var(--cjk-font);
+    color: var(--text);
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 10px 12px;
+    margin-top: 12px;
+  }
+  .actions { display: flex; align-items: center; gap: 12px; margin-top: 10px; }
+  button.primary {
+    font: inherit;
+    font-weight: 600;
+    background: var(--accent);
+    color: var(--accent-text);
+    border: none;
+    border-radius: 8px;
+    padding: 8px 22px;
+    cursor: pointer;
+  }
+  button.primary:disabled { opacity: 0.6; cursor: progress; }
+  .hint-text { color: var(--muted); font-size: 12px; }
+  .error {
+    color: var(--unknown);
+    background: var(--unknown-bg);
+    border-radius: 8px;
+    padding: 8px 12px;
+    margin-top: 10px;
+  }
+  .warning {
+    color: var(--caution);
+    background: var(--caution-bg);
+    border-radius: 8px;
+    padding: 8px 12px;
+    margin-bottom: 12px;
+  }
+  [hidden] { display: none !important; }
+
+  /* ---------- results ---------- */
+  #results { margin-top: 18px; }
+  .bento { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 12px; }
+  @media (max-width: 680px) { .bento { grid-template-columns: 1fr; } }
+  .gauge { display: flex; gap: 16px; align-items: center; }
+  .gauge svg { flex: none; }
+  .gauge .big { font-size: 28px; font-weight: 700; line-height: 1.1; }
+  .gauge .sub { color: var(--muted); font-size: 12px; margin-top: 2px; }
+  .legend { display: flex; flex-wrap: wrap; gap: 4px 12px; margin-top: 8px; font-size: 12px; color: var(--muted); }
+  .legend i { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 5px; vertical-align: -1px; }
+
+  .badge {
+    display: inline-block;
+    padding: 3px 10px;
+    border-radius: 999px;
+    font-size: 12px;
+    font-weight: 650;
+    margin-top: 6px;
+  }
+  .tier-smooth { color: var(--known); background: var(--known-bg); }
+  .tier-good { color: var(--known); background: var(--known-bg); }
+  .tier-intensive { color: var(--caution); background: var(--caution-bg); }
+  .tier-heavy, .tier-dense { color: var(--unknown); background: var(--unknown-bg); }
+
+  .top-unknowns { margin-bottom: 12px; }
+  .chips { display: flex; flex-wrap: wrap; gap: 8px; }
+  .chip {
+    font: 15px var(--cjk-font);
+    color: var(--unknown);
+    background: var(--unknown-bg);
+    border: 1px solid transparent;
+    border-radius: 6px;
+    padding: 4px 10px;
+    margin: 0;
+    line-height: 1.4;
+    min-height: 0;
+    box-shadow: none;
+    transform: none;
+    cursor: pointer;
+  }
+  .chip b { font: 600 12px system-ui, sans-serif; margin-left: 4px; opacity: 0.8; }
+  .chip:hover {
+    color: var(--unknown);
+    background: var(--unknown-bg);
+    border: 1px solid var(--unknown);
+    padding: 4px 10px;
+    margin: 0;
+    box-shadow: none;
+    transform: none;
+  }
+
+  .reading-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 8px; }
+  .reading-head h2 { margin: 0; }
+  #reading {
+    font: 18px/2.1 var(--cjk-font);
+    white-space: pre-wrap;
+    word-break: break-word;
+  }
+  .w {
+    border-radius: 4px;
+    padding: 1px 1px;
+    margin: 0 1px;
+    cursor: pointer;
+    transition: background 0.12s;
+  }
+  .w.known, .w.mature { background: var(--known-bg); }
+  .w.learning { background: var(--learning-bg); }
+  .w.unknown { background: var(--unknown-bg); color: var(--unknown); }
+  .w.unknown.hint { background: var(--hint-bg); color: var(--hint-text); outline: 1px dashed var(--hint); outline-offset: -1px; }
+  .w:hover { filter: brightness(0.92); }
+  body.night-mode .w:hover, body.nightMode .w:hover, body.dudu-dark .w:hover { filter: brightness(1.25); }
+  #reading.focus .w.known, #reading.focus .w.mature, #reading.focus .w.learning { background: transparent; }
+</style>
+
+<script id="dudu-init" type="application/json">__DUDU_INIT__</script>
+
+<div id="dudu">
+  <h1>DuDu 读度 <small>How much of this text can you read?</small></h1>
+
+  <section class="card">
+    <div class="settings">
+      <label class="field">Language
+        <select id="mode"></select>
+      </label>
+      <div class="field" style="display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--muted)">
+        Vocabulary decks
+        <details class="deck-picker" id="deck-picker">
+          <summary id="deck-summary">Entire collection</summary>
+          <div class="deck-list" id="deck-list"></div>
+        </details>
+      </div>
+      <label class="field">Word field
+        <select id="field"></select>
+      </label>
+      <label class="field">Sentence field (for new cards)
+        <select id="sentence-field"></select>
+      </label>
+      <div class="toggles">
+        <label class="toggle"><input type="checkbox" id="split"> Split Mature / Learning</label>
+        <label class="toggle" id="trad-wrap"><input type="checkbox" id="trad"> Match Traditional ↔ Simplified</label>
+      </div>
+    </div>
+
+    <textarea id="text" placeholder="Paste a news article, transcript, or story here…"></textarea>
+    <div class="actions">
+      <button class="primary" id="analyze">Analyze</button>
+      <span class="hint-text">Ctrl/⌘ + Enter</span>
+    </div>
+    <div class="error" id="error" hidden></div>
+  </section>
+
+  <section id="results" hidden>
+    <div class="warning" id="no-notes" hidden>
+      No studied notes matched the selected decks and word field, so every word shows as unknown. Check the deck and field settings.
+    </div>
+
+    <div class="bento">
+      <div class="card">
+        <h2>Text coverage</h2>
+        <div class="gauge">
+          <svg id="donut-total" width="96" height="96" viewBox="0 0 96 96" aria-hidden="true"></svg>
+          <div>
+            <div class="big" id="total-pct"></div>
+            <div class="sub" id="total-sub"></div>
+            <span class="badge" id="tier"></span>
+          </div>
+        </div>
+        <div class="legend" id="legend-total"></div>
+      </div>
+      <div class="card">
+        <h2>Unique words known</h2>
+        <div class="gauge">
+          <svg id="donut-unique" width="96" height="96" viewBox="0 0 96 96" aria-hidden="true"></svg>
+          <div>
+            <div class="big" id="unique-pct"></div>
+            <div class="sub" id="unique-sub"></div>
+          </div>
+        </div>
+        <div class="legend">
+          <span><i style="background:var(--hint-bg);outline:1px dashed var(--hint)"></i>Dashed = all characters known (counts as half)</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="card top-unknowns" id="top-card">
+      <h2>High-impact unknowns <span class="hint-text" style="text-transform:none;letter-spacing:0">— click to add a card</span></h2>
+      <div class="chips" id="chips"></div>
+    </div>
+
+    <div class="card">
+      <div class="reading-head">
+        <h2>Reading view</h2>
+        <label class="toggle"><input type="checkbox" id="focus"> Focus unknowns</label>
+      </div>
+      <div id="reading"></div>
+    </div>
+  </section>
+</div>
+
+<script>
+(function () {
+  "use strict";
+
+  const $ = (id) => document.getElementById(id);
+  const SVG_NS = "http://www.w3.org/2000/svg";
+
+  function readInit() {
+    try {
+      return JSON.parse($("dudu-init").textContent);
+    } catch (e) {
+      // Opened outside Anki: mock state for layout checks.
+      return {
+        decks: ["Chinese", "Chinese::HSK 1", "Chinese::HSK 2", "Cantonese"],
+        fields: ["Front", "Back", "Hanzi", "Sentence", "Simplified"],
+        modes: ["Mandarin", "Cantonese", "Space-Separated"],
+        config: { deck: "", target_field: "Hanzi", sentence_field: "Sentence", mode: "Mandarin", split_mature_learning: false },
+        night_mode: window.matchMedia && matchMedia("(prefers-color-scheme: dark)").matches,
+        mock: true,
+      };
+    }
+  }
+
+  const INIT = readInit();
+  const cfg = INIT.config || {};
+  if (INIT.night_mode) document.body.classList.add("dudu-dark");
+
+  function send(cmd, data) {
+    const msg = "dudu:" + cmd + ":" + JSON.stringify(data || {});
+    if (typeof pycmd === "function") {
+      pycmd(msg);
+    } else {
+      console.log("[DuDu] pycmd unavailable:", msg);
+      if (cmd === "analyze" && INIT.mock) setTimeout(() => DuDu.render(mockPayload(data.text)), 200);
+    }
+  }
+
+  // ---------------------------------------------------------------- settings
+
+  function fillSelect(sel, values, current, extra) {
+    sel.textContent = "";
+    const opts = [...values];
+    if (current && !opts.includes(current)) opts.unshift(current);
+    if (extra) {
+      const o = document.createElement("option");
+      o.value = "";
+      o.textContent = extra;
+      sel.appendChild(o);
+    }
+    for (const v of opts) {
+      const o = document.createElement("option");
+      o.value = v;
+      o.textContent = v;
+      sel.appendChild(o);
+    }
+    sel.value = current || "";
+  }
+
+  const savedDecks = Array.isArray(cfg.deck) ? cfg.deck : (cfg.deck ? [cfg.deck] : []);
+
+  function buildDeckList() {
+    const list = $("deck-list");
+    list.textContent = "";
+    const clear = document.createElement("div");
+    clear.className = "clear";
+    clear.textContent = "Use entire collection";
+    clear.addEventListener("click", () => {
+      list.querySelectorAll("input").forEach((i) => (i.checked = false));
+      updateDeckSummary();
+    });
+    list.appendChild(clear);
+    for (const name of INIT.decks || []) {
+      const label = document.createElement("label");
+      const box = document.createElement("input");
+      box.type = "checkbox";
+      box.value = name;
+      box.checked = savedDecks.includes(name);
+      box.addEventListener("change", updateDeckSummary);
+      const depth = name.split("::").length - 1;
+      label.style.paddingLeft = 6 + depth * 14 + "px";
+      label.appendChild(box);
+      label.appendChild(document.createTextNode(name.split("::").pop()));
+      label.title = name;
+      list.appendChild(label);
+    }
+    updateDeckSummary();
+  }
+
+  function selectedDecks() {
+    return [...$("deck-list").querySelectorAll("input:checked")].map((i) => i.value);
+  }
+
+  function updateDeckSummary() {
+    const d = selectedDecks();
+    $("deck-summary").textContent =
+      d.length === 0 ? "Entire collection" : d.length === 1 ? d[0] : d.length + " decks selected";
+    $("deck-summary").title = d.join("\n");
+  }
+
+  document.addEventListener("click", (e) => {
+    const picker = $("deck-picker");
+    if (picker.open && !picker.contains(e.target)) picker.open = false;
+  });
+
+  function updateTradToggle() {
+    const mandarin = $("mode").value === "Mandarin";
+    $("trad").disabled = !mandarin;
+    $("trad-wrap").classList.toggle("disabled", !mandarin);
+  }
+
+  fillSelect($("mode"), INIT.modes || ["Mandarin"], cfg.mode || "Mandarin");
+  fillSelect($("field"), INIT.fields || [], cfg.target_field || "");
+  fillSelect($("sentence-field"), INIT.fields || [], cfg.sentence_field || "", "(none)");
+  $("split").checked = !!cfg.split_mature_learning;
+  $("trad").checked = !!cfg.normalize_trad;
+  $("mode").addEventListener("change", updateTradToggle);
+  buildDeckList();
+  updateTradToggle();
+
+  // ----------------------------------------------------------------- analyze
+
+  function setBusy(busy) {
+    const b = $("analyze");
+    b.disabled = busy;
+    b.textContent = busy ? "Analyzing…" : "Analyze";
+  }
+
+  function runAnalyze() {
+    if ($("analyze").disabled) return;
+    $("error").hidden = true;
+    setBusy(true);
+    send("analyze", {
+      text: $("text").value,
+      mode: $("mode").value,
+      decks: selectedDecks(),
+      field: $("field").value,
+      sentence_field: $("sentence-field").value,
+      split: $("split").checked,
+      trad: $("trad").checked,
+    });
+  }
+
+  $("analyze").addEventListener("click", runAnalyze);
+  $("text").addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
+      e.preventDefault();
+      runAnalyze();
+    }
+  });
+  $("focus").addEventListener("change", (e) => $("reading").classList.toggle("focus", e.target.checked));
+
+  // ------------------------------------------------------------------ charts
+
+  function donut(svg, segments, label) {
+    // segments: [{pct, color, opacity?}] drawn clockwise from 12 o'clock.
+    const r = 38, c = 2 * Math.PI * r, cx = 48, cy = 48;
+    svg.textContent = "";
+    const mk = (tag, attrs) => {
+      const el = document.createElementNS(SVG_NS, tag);
+      for (const k in attrs) el.setAttribute(k, attrs[k]);
+      svg.appendChild(el);
+      return el;
+    };
+    mk("circle", { cx, cy, r, fill: "none", stroke: "var(--track)", "stroke-width": 10 });
+    let offset = 0;
+    for (const s of segments) {
+      const pct = Math.max(0, Math.min(100 - offset, s.pct));
+      if (pct <= 0) continue;
+      const len = (pct / 100) * c;
+      mk("circle", {
+        cx, cy, r, fill: "none",
+        stroke: s.color,
+        "stroke-opacity": s.opacity == null ? 1 : s.opacity,
+        "stroke-width": 10,
+        "stroke-dasharray": len + " " + (c - len),
+        "stroke-dashoffset": -(offset / 100) * c,
+        transform: "rotate(-90 48 48)",
+      });
+      offset += pct;
+    }
+    const t = mk("text", {
+      x: 48, y: 53, "text-anchor": "middle",
+      "font-size": 15, "font-weight": 700, fill: "var(--text)",
+    });
+    t.textContent = label;
+  }
+
+  function legendItem(color, text, opacity) {
+    const span = document.createElement("span");
+    const dot = document.createElement("i");
+    dot.style.background = color;
+    if (opacity != null) dot.style.opacity = opacity;
+    span.appendChild(dot);
+    span.appendChild(document.createTextNode(text));
+    return span;
+  }
+
+  const TIER_CLASS = {
+    "Smooth Read": "tier-smooth",
+    "Good Study Challenge": "tier-good",
+    "Intensive Reading": "tier-intensive",
+    "Heavy Lookup": "tier-heavy",
+    "Too Dense": "tier-dense",
+  };
+
+  // ------------------------------------------------------------------ render
+
+  let current = null;
+
+  function sentenceOf(idx) {
+    return current && idx >= 0 ? current.sentences[idx] || "" : "";
+  }
+
+  function renderSummary(p) {
+    const total = p.total_words || 0;
+    const pct = (n) => (total ? (n / total) * 100 : 0);
+    const c = p.counts;
+    const knownOcc = c.known + c.mature + c.learning;
+    const hintPct = Math.max(0, p.total_coverage - pct(knownOcc));
+
+    const segs = p.split
+      ? [
+          { pct: pct(c.mature), color: "var(--mature)" },
+          { pct: pct(c.learning), color: "var(--learning)" },
+          { pct: hintPct, color: "var(--hint)" },
+        ]
+      : [
+          { pct: pct(c.known), color: "var(--known)" },
+          { pct: hintPct, color: "var(--hint)" },
+        ];
+    donut($("donut-total"), segs, Math.round(p.total_coverage) + "%");
+    $("total-pct").textContent = p.total_coverage.toFixed(1) + "%";
+    $("total-sub").textContent = knownOcc + " of " + total + " words known";
+
+    const tier = $("tier");
+    tier.textContent = p.tier;
+    tier.className = "badge " + (TIER_CLASS[p.tier] || "tier-dense");
+
+    const legend = $("legend-total");
+    legend.textContent = "";
+    if (p.split) {
+      legend.appendChild(legendItem("var(--mature)", "Mature " + c.mature));
+      legend.appendChild(legendItem("var(--learning)", "Learning " + c.learning));
+    } else {
+      legend.appendChild(legendItem("var(--known)", "Known " + c.known));
+    }
+    legend.appendChild(legendItem("var(--unknown)", "Unknown " + c.unknown));
+    if (c.hint) legend.appendChild(legendItem("var(--hint)", "Half credit " + c.hint));
+
+    donut($("donut-unique"), [{ pct: p.unique_coverage, color: "var(--known)" }], Math.round(p.unique_coverage) + "%");
+    $("unique-pct").textContent = p.unique_coverage.toFixed(1) + "%";
+    $("unique-sub").textContent = "of distinct words in this text";
+
+    $("no-notes").hidden = p.note_count > 0;
+  }
+
+  function renderTopUnknowns(p) {
+    const chips = $("chips");
+    chips.textContent = "";
+    $("top-card").hidden = !p.top_unknowns.length;
+    for (const [word, count, key] of p.top_unknowns) {
+      const b = document.createElement("button");
+      b.className = "chip";
+      b.title = "Add a card for " + word;
+      b.appendChild(document.createTextNode(word));
+      const n = document.createElement("b");
+      n.textContent = "×" + count;
+      b.appendChild(n);
+      b.addEventListener("click", () => {
+        // Use the first sentence that contains this word.
+        const tok = current.tokens.find((t) => t[1] !== "n" && t[3] === key);
+        send("add", { word, sentence: tok ? sentenceOf(tok[4]) : "" });
+      });
+      chips.appendChild(b);
+    }
+  }
+
+  function renderReading(p) {
+    const out = $("reading");
+    out.textContent = "";
+    const frag = document.createDocumentFragment();
+    let pending = "";
+    const flush = () => {
+      if (pending) frag.appendChild(document.createTextNode(pending));
+      pending = "";
+    };
+    p.tokens.forEach((t, i) => {
+      if (t[1] === "n") {
+        pending += t[0];
+        return;
+      }
+      flush();
+      const span = document.createElement("span");
+      span.className = "w " + t[1] + (t[2] ? " hint" : "");
+      span.textContent = t[0];
+      span.dataset.i = i;
+      span.title =
+        t[1] === "unknown"
+          ? (t[2] ? "Unknown word, but you know every character. " : "") + "Click to add a card"
+          : t[1].charAt(0).toUpperCase() + t[1].slice(1) + " — click to open in Browser";
+      frag.appendChild(span);
+    });
+    flush();
+    out.appendChild(frag);
+  }
+
+  $("reading").addEventListener("click", (e) => {
+    const span = e.target.closest(".w");
+    if (!span || !current) return;
+    const t = current.tokens[+span.dataset.i];
+    if (!t) return;
+    if (t[1] === "unknown") send("add", { word: t[0], sentence: sentenceOf(t[4]) });
+    else send("browse", { key: t[3], word: t[0] });
+  });
+
+  window.DuDu = {
+    render(payload) {
+      current = payload;
+      setBusy(false);
+      $("error").hidden = true;
+      renderSummary(payload);
+      renderTopUnknowns(payload);
+      renderReading(payload);
+      $("results").hidden = false;
+      $("results").scrollIntoView({ behavior: "smooth", block: "start" });
+    },
+    showError(msg) {
+      setBusy(false);
+      $("error").textContent = msg;
+      $("error").hidden = false;
+    },
+  };
+
+  // ------------------------------------------------- mock (outside Anki only)
+
+  function mockPayload(text) {
+    const known = new Set(["我们", "今天", "天气", "很", "好", "去", "的", "是", "我"]);
+    const learning = new Set(["公园"]);
+    const parts = (text || "今天天气很好。\n我们去公园吧！经济发展很快，经济很重要。").match(/[一-鿿]{1,2}|[^一-鿿]+/g) || [];
+    const sentences = [];
+    let sIdx = 0, buf = "";
+    const tokens = [];
+    const counts = { known: 0, mature: 0, learning: 0, unknown: 0, hint: 0 };
+    const unk = {};
+    for (const w of parts) {
+      if (!/[一-鿿]/.test(w)) {
+        tokens.push([w, "n"]);
+        buf += w;
+        if (/[。！？!?\n]/.test(w)) { sentences[sIdx] = buf.trim(); sIdx++; buf = ""; }
+        continue;
+      }
+      const split = $("split").checked;
+      const status = known.has(w) ? (split ? "mature" : "known") : learning.has(w) ? (split ? "learning" : "known") : "unknown";
+      const hint = status === "unknown" && w.length > 1 && [...w].every((ch) => [...known].join("").includes(ch)) ? 1 : 0;
+      counts[status]++;
+      if (hint) counts.hint++;
+      if (status === "unknown") unk[w] = (unk[w] || 0) + 1;
+      tokens.push([w, status, hint, w, sIdx]);
+      buf += w;
+    }
+    if (buf) sentences[sIdx] = buf.trim();
+    const total = counts.known + counts.mature + counts.learning + counts.unknown;
+    const cov = total ? ((counts.known + counts.mature + counts.learning + counts.hint * 0.5) / total) * 100 : 100;
+    return {
+      total_coverage: +cov.toFixed(1),
+      unique_coverage: +(cov * 0.9).toFixed(1),
+      tier: cov >= 98 ? "Smooth Read" : cov >= 95 ? "Good Study Challenge" : cov >= 90 ? "Intensive Reading" : cov >= 80 ? "Heavy Lookup" : "Too Dense",
+      top_unknowns: Object.entries(unk).sort((a, b) => b[1] - a[1]).slice(0, 10).map(([w, n]) => [w, n, w]),
+      counts, total_words: total, note_count: 42, split: $("split").checked,
+      sentences, tokens,
+    };
+  }
+})();
+</script>
