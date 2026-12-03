@@ -73,5 +73,48 @@ class TestUiHelpers(unittest.TestCase):
         self.assertEqual(payload["counts"]["known"], 2)
 
 
+def _words(result):
+    return [(t.token.text, t.status) for t in result.tokens if t.status != "non_word"]
+
+
+class TestTraditional(unittest.TestCase):
+    def test_matching_only_when_enabled(self):
+        vocab = VocabIndex(known=frozenset({"我们"}))
+        off = analyze("我們", "Mandarin", vocab, normalize_trad=False)
+        on = analyze("我們", "Mandarin", vocab, normalize_trad=True)
+        self.assertEqual(_words(off), [("我們", "unknown")])
+        self.assertEqual(_words(on), [("我們", "known")])
+
+    def test_segmentation_keeps_original_chars(self):
+        words = [t.text for t in tokenize("我們今天去公園") if t.is_word]
+        self.assertEqual(words, ["我們", "今天", "去", "公園"])
+
+
+class TestCompoundSplit(unittest.TestCase):
+    def test_split_when_unknown(self):
+        vocab = VocabIndex(known=frozenset({"我", "有", "一", "个", "朋友"}))
+        result = analyze("我有一个朋友", "Mandarin", vocab)
+        self.assertEqual(
+            [w for w, _ in _words(result)], ["我", "有", "一", "个", "朋友"]
+        )
+        self.assertEqual(result.total_coverage, 100.0)
+        self.assertEqual(result.normalized_text, "我有一个朋友")
+
+    def test_no_split_when_known(self):
+        vocab = VocabIndex(known=frozenset({"我", "有", "一个", "朋友"}))
+        result = analyze("我有一个朋友", "Mandarin", vocab)
+        self.assertIn(("一个", "known"), _words(result))
+
+    def test_real_words_untouched(self):
+        for word in ("一起", "一样", "一定"):
+            result = analyze(word, "Mandarin", VocabIndex())
+            self.assertEqual([w for w, _ in _words(result)], [word])
+
+    def test_traditional_compound(self):
+        vocab = VocabIndex(known=frozenset({"一", "个"}))
+        result = analyze("一個", "Mandarin", vocab, normalize_trad=True)
+        self.assertEqual(_words(result), [("一", "known"), ("個", "known")])
+
+
 if __name__ == "__main__":
     unittest.main()

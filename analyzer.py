@@ -292,8 +292,32 @@ def _tokenize_space_separated(text: str) -> list[Token]:
     return tokens
 
 
+# Numeral/demonstrative + measure-word compounds jieba merges (一个, 这些, 每天…).
+# Simplified forms; Traditional input is matched through to_simplified().
+# Measure words that would break real words (样 一样, 定 一定, 起 一起, 般, 切,
+# 分 十分, 么 这么, 下, 点) are deliberately left out.
+_COMPOUND_PREFIX = "一二三四五六七八九十两几半每这那哪某各呢嗰"
+_COMPOUND_MEASURE = (
+    "个本只张条位件次些种块口头支把辆家间杯瓶碗双对封篇部台架座层节首份片句"
+    "遍趟场顿群套门棵朵匹名天年岁啲"
+)
+_COMPOUND_RE = re.compile(f"^[{_COMPOUND_PREFIX}]+[{_COMPOUND_MEASURE}]$")
+
+
+def _split_compound(tok: Token) -> list[Token]:
+    """Split e.g. 一个 -> 一 + 个; anything else is returned unchanged."""
+    if len(tok.text) < 2 or not _COMPOUND_RE.match(to_simplified(tok.text)):
+        return [tok]
+    return [Token(ch, tok.start + i, True) for i, ch in enumerate(tok.text)]
+
+
 def _tokenize_jieba(text: str, mode: Mode) -> list[Token]:
     tokenizer = _get_tokenizer(mode)
+    # jieba's dictionary is Simplified, so Mandarin text is always segmented on
+    # a Simplified copy to get good word boundaries for Traditional input too.
+    # This only affects *where* words are cut: token text stays the original
+    # characters. Trad<->Simp *matching* against the vocab happens only when
+    # normalize_trad is on (see lookup_key / build_vocab_index).
     seg_text = to_simplified(text) if mode == "Mandarin" else text
     use_orig_slices = len(seg_text) == len(text)
 
@@ -377,7 +401,17 @@ def analyze(
 ) -> AnalysisResult:
     vocab = vocab or VocabIndex()
 
-    raw_tokens = tokenize(text, mode)
+    raw_tokens: list[Token] = []
+    for tok in tokenize(text, mode):
+        if (
+            tok.is_word
+            and mode != "Space-Separated"
+            and vocab.status(lookup_key(tok.text, mode, normalize_trad)) == "unknown"
+        ):
+            raw_tokens.extend(_split_compound(tok))
+        else:
+            raw_tokens.append(tok)
+
     analyzed: list[AnalyzedToken] = []
     unknown_counts: Counter[str] = Counter()
     unknown_display: dict[str, str] = {}
