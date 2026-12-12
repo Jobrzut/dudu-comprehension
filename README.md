@@ -45,7 +45,7 @@ Free and open source.
 In Anki: **Tools → Add-ons → Get Add-ons…** and paste the code:
 
 ```
-XXXXXXXX
+1847338167
 ```
 
 Restart Anki, then open **Tools → DuDu 读度: Analyze Text**.
