@@ -1,5 +1,6 @@
 {
   "package": "dudu_comprehension",
   "name": "DuDu 读度 - Mandarin & Cantonese Comprehension Analyzer",
-  "homepage": "https://github.com/Jobrzut/dudu-comprehension"
+  "homepage": "https://github.com/Jobrzut/dudu-comprehension",
+  "human_version": "1.0.0"
 }
