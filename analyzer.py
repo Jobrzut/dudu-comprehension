@@ -7,7 +7,7 @@ import os
 import re
 import sys
 import unicodedata
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, Iterable, Literal
 from bisect import bisect_right
 from collections import Counter
@@ -20,6 +20,7 @@ VENDOR_DIR = os.path.join(ADDON_DIR, "vendor")
 USER_FILES_DIR = os.path.join(ADDON_DIR, "user_files")
 CANTONESE_DICT = os.path.join(ADDON_DIR, "data", "cantonese_words.txt")
 T2S_DICT = os.path.join(ADDON_DIR, "data", "t2s.json")
+OVERRIDES_PATH = os.path.join(USER_FILES_DIR, "known_overrides.json")
 
 _t2s_table: dict[int, str] | None = None
 _t2s_phrases: dict[str, str] = {}
@@ -80,6 +81,7 @@ class VocabIndex:
     word_to_nid: dict[str, int] = field(default_factory=dict)
     note_count: int = 0
     split_mature_learning: bool = False
+    overrides: frozenset[str] = frozenset()  # words marked known manually
 
     def status(self, word: str) -> WordStatus:
         if word not in self.known:
@@ -240,6 +242,63 @@ def build_vocab_index(
         note_count=note_count,
         split_mature_learning=split_mature_learning,
     )
+
+# ---------------------------------------------------------------------------
+# Manual "mark as known" overrides
+# ---------------------------------------------------------------------------
+
+
+def load_overrides(path: str = OVERRIDES_PATH) -> dict[str, list[str]]:
+    """Read ``{mode: [word, ...]}``; a missing or unreadable file gives ``{}``."""
+    try:
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    return {
+        str(mode): sorted({str(w) for w in words if str(w).strip()})
+        for mode, words in data.items()
+        if isinstance(words, list)
+    }
+
+
+def save_overrides(data: dict[str, list[str]], path: str = OVERRIDES_PATH) -> None:
+    """Write overrides atomically (temp file + rename)."""
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    clean = {mode: sorted(set(words)) for mode, words in data.items() if words}
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(clean, f, ensure_ascii=False, indent=2, sort_keys=True)
+    os.replace(tmp, path)
+
+
+def with_overrides(
+    vocab: VocabIndex,
+    words: Iterable[str],
+    mode: Mode,
+    normalize_trad: bool = False,
+) -> VocabIndex:
+    """Return ``vocab`` with manually known words merged in.
+
+    They count as Known, or Mature when the mature/learning split is on.
+    Words the collection already knows keep their Anki status.
+    """
+    keys = frozenset(
+        lookup_key(w, mode, normalize_trad) for w in words if w.strip()
+    ) - vocab.known
+    if not keys:
+        return vocab
+    return replace(
+        vocab,
+        known=vocab.known | keys,
+        mature=vocab.mature | keys if vocab.split_mature_learning else vocab.mature,
+        known_chars=vocab.known_chars
+        | frozenset(ch for w in keys for ch in _CJK_RE.findall(w)),
+        overrides=keys,
+    )
+
 
 def decks_from_config(cfg: dict[str, Any]) -> list[str]:
     """Normalise config["deck"] ("" / "Name" / ["A", "B"]) to a list."""
@@ -517,8 +576,9 @@ def result_to_payload(
 ) -> dict[str, Any]:
     """Serialise an AnalysisResult into a compact, JSON-ready dict for the web UI.
 
-    Word tokens are ``[text, status, hint, key, sentence_idx]``; everything
-    else is ``[text, "n"]``.
+    Word tokens are ``[text, status, hint, key, sentence_idx, override]``
+    (``override`` is 1 for words marked known manually); everything else is
+    ``[text, "n"]``.
     """
     text = result.normalized_text
     spans = sentence_spans(text)
@@ -546,13 +606,15 @@ def result_to_payload(
         counts[at.status] += 1
         if at.known_chars_hint:
             counts["hint"] += 1
+        key = lookup_key(tok.text, mode, normalize_trad)
         tokens.append(
             [
                 tok.text,
                 at.status,
                 1 if at.known_chars_hint else 0,
-                lookup_key(tok.text, mode, normalize_trad),
+                key,
                 sentence_for(tok.start),
+                1 if key in result.vocab.overrides else 0,
             ]
         )
 

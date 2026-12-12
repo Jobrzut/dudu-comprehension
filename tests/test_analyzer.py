@@ -1,13 +1,18 @@
 import json
+import os
+import tempfile
 import unittest
 from analyzer import (
     VocabIndex,
     analyze,
     choose_notetype,
+    load_overrides,
     lookup_key,
     result_to_payload,
+    save_overrides,
     sentence_spans,
     tokenize,
+    with_overrides,
 )
 
 
@@ -64,7 +69,8 @@ class TestUiHelpers(unittest.TestCase):
         words = [t for t in payload["tokens"] if t[1] != "n"]
         self.assertEqual(payload["total_words"], len(words))
         for t in words:
-            self.assertEqual(len(t), 5)
+            self.assertEqual(len(t), 6)
+            self.assertEqual(t[5], 0)
             self.assertIn(t[0], payload["sentences"][t[4]])
 
         by_word = {t[0]: t for t in words}
@@ -119,6 +125,66 @@ class TestCompoundSplit(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+class TestOverrides(unittest.TestCase):
+    def test_save_load_roundtrip(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "sub", "known_overrides.json")
+            self.assertEqual(load_overrides(path), {})
+            save_overrides({"Mandarin": ["经济", "公园", "经济"], "Cantonese": []}, path)
+            self.assertEqual(load_overrides(path), {"Mandarin": ["公园", "经济"]})
+
+    def test_corrupt_file(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "known_overrides.json")
+            with open(path, "w", encoding="utf-8") as f:
+                f.write("{not json")
+            self.assertEqual(load_overrides(path), {})
+
+    def test_unknown_becomes_known(self):
+        vocab = with_overrides(VocabIndex(), ["经济"], "Mandarin")
+        self.assertEqual(vocab.status("经济"), "known")
+        self.assertEqual(vocab.overrides, frozenset({"经济"}))
+        self.assertIn("济", vocab.known_chars)
+
+    def test_split_counts_as_mature(self):
+        base = VocabIndex(split_mature_learning=True)
+        self.assertEqual(with_overrides(base, ["经济"], "Mandarin").status("经济"), "mature")
+
+    def test_anki_known_words_keep_status(self):
+        base = VocabIndex(
+            known=frozenset({"公园"}),
+            learning=frozenset({"公园"}),
+            split_mature_learning=True,
+        )
+        vocab = with_overrides(base, ["公园"], "Mandarin")
+        self.assertEqual(vocab.status("公园"), "learning")
+        self.assertEqual(vocab.overrides, frozenset())
+
+    def test_space_separated_case_insensitive(self):
+        vocab = with_overrides(VocabIndex(), ["Hello"], "Space-Separated")
+        result = analyze("HELLO hello", "Space-Separated", vocab)
+        self.assertEqual(result.total_coverage, 100.0)
+
+    def test_traditional_override_matches_simplified(self):
+        vocab = with_overrides(VocabIndex(), ["經濟"], "Mandarin", normalize_trad=True)
+        result = analyze("经济", "Mandarin", vocab, normalize_trad=True)
+        self.assertEqual(_words(result), [("经济", "known")])
+
+    def test_recalculation_and_payload_flag(self):
+        base = VocabIndex(known=frozenset({"我们", "很", "重要"}))
+        text = "我们的经济很重要。"
+        before = analyze(text, "Mandarin", base)
+        self.assertIn("经济", [w for w, _ in before.top_unknowns])
+
+        after = analyze(text, "Mandarin", with_overrides(base, ["经济"], "Mandarin"))
+        self.assertGreater(after.total_coverage, before.total_coverage)
+        self.assertNotIn("经济", [w for w, _ in after.top_unknowns])
+
+        tokens = {t[0]: t for t in result_to_payload(after, "Mandarin")["tokens"] if t[1] != "n"}
+        self.assertEqual(tokens["经济"][1:2] + tokens["经济"][5:], ["known", 1])
+        self.assertEqual(tokens["我们"][5], 0)
+
 
 class TestChooseNotetype(unittest.TestCase):
     MODELS = [

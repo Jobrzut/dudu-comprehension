@@ -270,6 +270,77 @@
   .w:hover { filter: brightness(0.92); }
   body.night-mode .w:hover, body.nightMode .w:hover, body.dudu-dark .w:hover { filter: brightness(1.25); }
   #reading.focus .w.known, #reading.focus .w.mature, #reading.focus .w.learning { background: transparent; }
+  .w.override { text-decoration: underline dotted; text-underline-offset: 5px; text-decoration-thickness: 1px; }
+
+  /* ---------- word popover ---------- */
+  #popover {
+    position: absolute;
+    z-index: 20;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 170px;
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 6px;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18);
+  }
+  #popover .pop-word { font: 600 16px var(--cjk-font); padding: 2px 8px 6px; }
+  #popover button {
+    font: inherit;
+    font-size: 13px;
+    text-align: left;
+    color: var(--text);
+    background: transparent;
+    border: none;
+    border-radius: 6px;
+    padding: 6px 8px;
+    margin: 0;
+    min-height: 0;
+    box-shadow: none;
+    cursor: pointer;
+  }
+  #popover button:hover { background: var(--bg); }
+
+  /* ---------- chip "mark known" ---------- */
+  .chip .mark {
+    display: inline-block;
+    font: 600 12px system-ui, sans-serif;
+    color: var(--known);
+    margin-left: 6px;
+    padding: 0 4px;
+    border-radius: 4px;
+  }
+  .chip .mark:hover { background: var(--known-bg); }
+
+  /* ---------- manually known words ---------- */
+  .known-list { margin-top: 12px; font-size: 13px; }
+  .known-list summary { cursor: pointer; color: var(--muted); }
+  .known-list .chips { margin-top: 8px; }
+  .known-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font: 14px var(--cjk-font);
+    color: var(--known);
+    background: var(--known-bg);
+    border-radius: 6px;
+    padding: 2px 4px 2px 10px;
+  }
+  .known-chip button {
+    font: 600 13px system-ui, sans-serif;
+    color: inherit;
+    background: transparent;
+    border: none;
+    border-radius: 4px;
+    padding: 0 5px;
+    margin: 0;
+    min-height: 0;
+    box-shadow: none;
+    cursor: pointer;
+  }
+  .known-chip button:hover { background: var(--unknown-bg); color: var(--unknown); }
 </style>
 
 <script id="dudu-init" type="application/json">__DUDU_INIT__</script>
@@ -307,7 +378,17 @@
       <span class="hint-text">Ctrl/⌘ + Enter</span>
     </div>
     <div class="error" id="error" hidden></div>
+
+    <details class="known-list" id="known-list">
+      <summary id="known-summary">Words marked as known</summary>
+      <div class="hint-text" id="known-empty" style="margin-top:8px">
+        None yet. Click an unknown word and choose “Mark as known”.
+      </div>
+      <div class="chips" id="known-chips"></div>
+    </details>
   </section>
+
+  <div id="popover" hidden></div>
 
   <section id="results" hidden>
     <div class="warning" id="no-notes" hidden>
@@ -343,7 +424,7 @@
     </div>
 
     <div class="card top-unknowns" id="top-card">
-      <h2>High-impact unknowns <span class="hint-text" style="text-transform:none;letter-spacing:0">— click to add a card</span></h2>
+      <h2>High-impact unknowns <span class="hint-text" style="text-transform:none;letter-spacing:0">— click to add a card, ✓ if you already know it</span></h2>
       <div class="chips" id="chips"></div>
     </div>
 
@@ -396,7 +477,7 @@
       pycmd(msg);
     } else {
       console.log("[DuDu] pycmd unavailable:", msg);
-      if (cmd === "analyze" && INIT.mock) setTimeout(() => DuDu.render(mockPayload(data.text)), 200);
+      if (INIT.mock) mockBridge(cmd, data);
     }
   }
 
@@ -500,10 +581,47 @@
   fillSelect($("mode"), INIT.modes || ["Mandarin"], cfg.mode || "Mandarin");
   $("split").checked = !!cfg.split_mature_learning;
   $("trad").checked = !!cfg.normalize_trad;
-  $("mode").addEventListener("change", updateTradToggle);
+  $("mode").addEventListener("change", () => {
+    updateTradToggle();
+    renderKnownList();
+  });
   buildDeckList();
   refreshFieldSelects(cfg.target_field || "", cfg.sentence_field || "", true);
   updateTradToggle();
+
+  // ------------------------------------------------- manually known words
+
+  let overrides = INIT.overrides || {};
+
+  function renderKnownList() {
+    const words = overrides[$("mode").value] || [];
+    $("known-summary").textContent = "Words marked as known (" + words.length + ")";
+    $("known-empty").hidden = words.length > 0;
+    const box = $("known-chips");
+    box.textContent = "";
+    for (const w of words) {
+      const chip = document.createElement("span");
+      chip.className = "known-chip";
+      chip.appendChild(document.createTextNode(w));
+      const x = document.createElement("button");
+      x.textContent = "×";
+      x.title = "Remove “" + w + "” from known words";
+      x.addEventListener("click", () => unmarkKnown(w, $("mode").value));
+      chip.appendChild(x);
+      box.appendChild(chip);
+    }
+  }
+
+  function markKnown(key) {
+    if (!current) return;
+    send("mark_known", { key, mode: current.mode });
+  }
+
+  function unmarkKnown(key, mode) {
+    send("unmark_known", { key, mode });
+  }
+
+  renderKnownList();
 
   // ----------------------------------------------------------------- analyze
 
@@ -654,6 +772,15 @@
       const n = document.createElement("b");
       n.textContent = "×" + count;
       b.appendChild(n);
+      const mark = document.createElement("span");
+      mark.className = "mark";
+      mark.textContent = "✓";
+      mark.title = "I know this word: mark as known";
+      mark.addEventListener("click", (e) => {
+        e.stopPropagation();
+        markKnown(key);
+      });
+      b.appendChild(mark);
       b.addEventListener("click", () => {
         // Use the first sentence that contains this word.
         const tok = current.tokens.find((t) => t[1] !== "n" && t[3] === key);
@@ -679,17 +806,59 @@
       }
       flush();
       const span = document.createElement("span");
-      span.className = "w " + t[1] + (t[2] ? " hint" : "");
+      span.className = "w " + t[1] + (t[2] ? " hint" : "") + (t[5] ? " override" : "");
       span.textContent = t[0];
       span.dataset.i = i;
       span.title =
         t[1] === "unknown"
-          ? (t[2] ? "Unknown word, but you know every character. " : "") + "Click to add a card"
-          : t[1].charAt(0).toUpperCase() + t[1].slice(1) + " — click to open in Browser";
+          ? (t[2] ? "Unknown word, but you know every character. " : "") + "Click for options"
+          : t[5]
+          ? "Marked known manually"
+          : t[1].charAt(0).toUpperCase() + t[1].slice(1);
       frag.appendChild(span);
     });
     flush();
     out.appendChild(frag);
+  }
+
+  // ----------------------------------------------------------------- popover
+
+  const popover = $("popover");
+
+  function closePopover() {
+    popover.hidden = true;
+    popover.textContent = "";
+  }
+
+  function openPopover(span, t) {
+    popover.textContent = "";
+    const title = document.createElement("div");
+    title.className = "pop-word";
+    title.textContent = t[0];
+    popover.appendChild(title);
+    const action = (label, fn) => {
+      const b = document.createElement("button");
+      b.textContent = label;
+      b.addEventListener("click", () => {
+        closePopover();
+        fn();
+      });
+      popover.appendChild(b);
+    };
+    if (t[1] === "unknown") {
+      action("＋ Add card", () => send("add", { word: t[0], sentence: sentenceOf(t[4]) }));
+      action("✓ Mark as known", () => markKnown(t[3]));
+    } else if (t[5]) {
+      action("✕ Remove from known words", () => unmarkKnown(t[3], current.mode));
+    } else {
+      action("Open in Browser", () => send("browse", { key: t[3], word: t[0] }));
+    }
+
+    popover.hidden = false;
+    const r = span.getBoundingClientRect();
+    const maxLeft = document.documentElement.clientWidth - popover.offsetWidth - 8;
+    popover.style.left = window.scrollX + Math.max(8, Math.min(r.left, maxLeft)) + "px";
+    popover.style.top = window.scrollY + r.bottom + 4 + "px";
   }
 
   $("reading").addEventListener("click", (e) => {
@@ -697,20 +866,31 @@
     if (!span || !current) return;
     const t = current.tokens[+span.dataset.i];
     if (!t) return;
-    if (t[1] === "unknown") send("add", { word: t[0], sentence: sentenceOf(t[4]) });
-    else send("browse", { key: t[3], word: t[0] });
+    e.stopPropagation();
+    openPopover(span, t);
+  });
+  document.addEventListener("click", (e) => {
+    if (!popover.hidden && !popover.contains(e.target)) closePopover();
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") closePopover();
   });
 
   window.DuDu = {
     render(payload) {
       current = payload;
+      closePopover();
       setBusy(false);
       $("error").hidden = true;
       renderSummary(payload);
       renderTopUnknowns(payload);
       renderReading(payload);
       $("results").hidden = false;
-      $("results").scrollIntoView({ behavior: "smooth", block: "start" });
+      if (!payload.keep_scroll) $("results").scrollIntoView({ behavior: "smooth", block: "start" });
+    },
+    setOverrides(map) {
+      overrides = map || {};
+      renderKnownList();
     },
     showError(msg) {
       setBusy(false);
@@ -721,8 +901,24 @@
 
   // ------------------------------------------------- mock (outside Anki only)
 
+  let mockText = "";
+
+  function mockBridge(cmd, data) {
+    if (cmd === "analyze") {
+      mockText = data.text;
+      setTimeout(() => DuDu.render(mockPayload(mockText)), 200);
+    } else if (cmd === "mark_known" || cmd === "unmark_known") {
+      const words = new Set(overrides[data.mode] || []);
+      if (cmd === "mark_known") words.add(data.key);
+      else words.delete(data.key);
+      DuDu.setOverrides({ ...overrides, [data.mode]: [...words].sort() });
+      if (current) DuDu.render({ ...mockPayload(mockText), keep_scroll: true });
+    }
+  }
+
   function mockPayload(text) {
-    const known = new Set(["我们", "今天", "天气", "很", "好", "去", "的", "是", "我"]);
+    const manual = new Set(overrides.Mandarin || []);
+    const known = new Set(["我们", "今天", "天气", "很", "好", "去", "的", "是", "我", ...manual]);
     const learning = new Set(["公园"]);
     const parts = (text || "今天天气很好。\n我们去公园吧！经济发展很快，经济很重要。").match(/[一-鿿]{1,2}|[^一-鿿]+/g) || [];
     const sentences = [];
@@ -743,13 +939,14 @@
       counts[status]++;
       if (hint) counts.hint++;
       if (status === "unknown") unk[w] = (unk[w] || 0) + 1;
-      tokens.push([w, status, hint, w, sIdx]);
+      tokens.push([w, status, hint, w, sIdx, manual.has(w) ? 1 : 0]);
       buf += w;
     }
     if (buf) sentences[sIdx] = buf.trim();
     const total = counts.known + counts.mature + counts.learning + counts.unknown;
     const cov = total ? ((counts.known + counts.mature + counts.learning + counts.hint * 0.5) / total) * 100 : 100;
     return {
+      mode: "Mandarin",
       total_coverage: +cov.toFixed(1),
       unique_coverage: +(cov * 0.9).toFixed(1),
       tier: cov >= 98 ? "Smooth Read" : cov >= 95 ? "Good Study Challenge" : cov >= 90 ? "Intensive Reading" : cov >= 80 ? "Heavy Lookup" : "Too Dense",

@@ -21,8 +21,11 @@ from .analyzer import (
     analyze,
     build_vocab_index,
     decks_from_config,
+    load_overrides,
     pick_notetype_for_field,
     result_to_payload,
+    save_overrides,
+    with_overrides,
 )
 
 ADDON_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -75,6 +78,7 @@ class DuduDialog(QDialog):
         self._vocab_cache: dict[tuple, VocabIndex] = {}
         self._last_result: AnalysisResult | None = None
         self._last_cfg: dict[str, Any] = {}
+        self._last_request: dict[str, Any] | None = None
         self._busy = False
 
         self.web = AnkiWebView(parent=self)
@@ -119,6 +123,7 @@ class DuduDialog(QDialog):
             "fields": sorted(fields, key=str.casefold),
             "modes": list(MODES),
             "config": _get_config(),
+            "overrides": load_overrides(),
             "night_mode": theme_manager.night_mode,
         }
 
@@ -144,6 +149,10 @@ class DuduDialog(QDialog):
             self._add_card(str(data.get("word", "")), str(data.get("sentence", "")))
         elif cmd == "browse":
             self._browse(str(data.get("key", "")), str(data.get("word", "")))
+        elif cmd == "mark_known":
+            self._set_override(str(data.get("key", "")), str(data.get("mode", "")), True)
+        elif cmd == "unmark_known":
+            self._set_override(str(data.get("key", "")), str(data.get("mode", "")), False)
         return None
 
     def _js(self, fn: str, arg: Any) -> None:
@@ -151,9 +160,10 @@ class DuduDialog(QDialog):
 
     # ---------------------------------------------------------------- analyze
 
-    def _analyze(self, data: dict[str, Any]) -> None:
+    def _analyze(self, data: dict[str, Any], keep_scroll: bool = False) -> None:
         if self._busy:
             return
+        self._last_request = data
         text = str(data.get("text", ""))
         mode = data.get("mode") if data.get("mode") in MODES else "Mandarin"
         decks = [str(d) for d in data.get("decks", []) if str(d).strip()]
@@ -194,12 +204,16 @@ class DuduDialog(QDialog):
                     normalize_trad=trad,
                 )
                 self._vocab_cache[key] = vocab
+            # Merged per run (not cached) so overrides edits apply immediately.
+            vocab = with_overrides(vocab, load_overrides().get(mode, []), mode, trad)
             return analyze(text, mode, vocab, normalize_trad=trad)
 
         def on_success(result: AnalysisResult) -> None:
             self._busy = False
             self._last_result = result
-            self._js("render", result_to_payload(result, mode, trad))
+            payload = result_to_payload(result, mode, trad)
+            payload["keep_scroll"] = keep_scroll
+            self._js("render", payload)
 
         def on_failure(exc: Exception) -> None:
             self._busy = False
@@ -209,6 +223,35 @@ class DuduDialog(QDialog):
         QueryOp(parent=self, op=op, success=on_success).failure(
             on_failure
         ).with_progress("DuDu 读度: analyzing…").run_in_background()
+
+    # -------------------------------------------------------------- overrides
+
+    def _set_override(self, key: str, mode: str, known: bool) -> None:
+        """Add/remove a manually known word, save it, and recalculate."""
+        key = key.strip()
+        if not key:
+            return
+        if mode not in MODES:
+            mode = self._last_cfg.get("mode", "Mandarin")
+        data = load_overrides()
+        words = set(data.get(mode, []))
+        if known:
+            words.add(key)
+        else:
+            words.discard(key)
+        data[mode] = sorted(words)
+        try:
+            save_overrides(data)
+        except OSError as exc:
+            tooltip(f"Could not save known words: {exc}", parent=self)
+            return
+        self._js("setOverrides", load_overrides())
+        if (
+            self._last_request is not None
+            and self._last_result is not None
+            and self._last_cfg.get("mode") == mode
+        ):
+            self._analyze(self._last_request, keep_scroll=True)
 
     # ---------------------------------------------------------------- actions
 
