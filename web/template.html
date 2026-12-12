@@ -372,6 +372,12 @@
       return {
         decks: ["Chinese", "Chinese::HSK 1", "Chinese::HSK 2", "Cantonese"],
         fields: ["Front", "Back", "Hanzi", "Sentence", "Simplified"],
+        deck_fields: {
+          Chinese: ["Hanzi", "Sentence", "Simplified"],
+          "Chinese::HSK 1": ["Hanzi", "Sentence"],
+          "Chinese::HSK 2": ["Hanzi", "Simplified"],
+          Cantonese: ["Front", "Back"],
+        },
         modes: ["Mandarin", "Cantonese", "Space-Separated"],
         config: { deck: "", target_field: "Hanzi", sentence_field: "Sentence", mode: "Mandarin", split_mature_learning: false },
         night_mode: window.matchMedia && matchMedia("(prefers-color-scheme: dark)").matches,
@@ -425,7 +431,7 @@
     clear.textContent = "Use entire collection";
     clear.addEventListener("click", () => {
       list.querySelectorAll("input").forEach((i) => (i.checked = false));
-      updateDeckSummary();
+      onDecksChanged();
     });
     list.appendChild(clear);
     for (const name of INIT.decks || []) {
@@ -434,7 +440,7 @@
       box.type = "checkbox";
       box.value = name;
       box.checked = savedDecks.includes(name);
-      box.addEventListener("change", updateDeckSummary);
+      box.addEventListener("change", onDecksChanged);
       const depth = name.split("::").length - 1;
       label.style.paddingLeft = 6 + depth * 14 + "px";
       label.appendChild(box);
@@ -456,6 +462,30 @@
     $("deck-summary").title = d.join("\n");
   }
 
+  // Only offer fields of note types that appear in the selected decks.
+  function availableFields() {
+    const decks = selectedDecks();
+    const byDeck = INIT.deck_fields || {};
+    const union = new Set();
+    for (const d of decks) for (const f of byDeck[d] || []) union.add(f);
+    if (union.size === 0) return INIT.fields || [];
+    return [...union].sort((a, b) => a.localeCompare(b, undefined, { sensitivity: "base" }));
+  }
+
+  // keepCurrent: show the selected value even if it is not in the list
+  // (used on startup so a saved setting is never silently dropped).
+  function refreshFieldSelects(word, sentence, keepCurrent) {
+    const fields = availableFields();
+    const pick = (v, fallback) => (keepCurrent || fields.includes(v) ? v : fallback);
+    fillSelect($("field"), fields, pick(word, fields[0] || ""));
+    fillSelect($("sentence-field"), fields, pick(sentence, ""), "(none)");
+  }
+
+  function onDecksChanged() {
+    updateDeckSummary();
+    refreshFieldSelects($("field").value, $("sentence-field").value, false);
+  }
+
   document.addEventListener("click", (e) => {
     const picker = $("deck-picker");
     if (picker.open && !picker.contains(e.target)) picker.open = false;
@@ -468,12 +498,11 @@
   }
 
   fillSelect($("mode"), INIT.modes || ["Mandarin"], cfg.mode || "Mandarin");
-  fillSelect($("field"), INIT.fields || [], cfg.target_field || "");
-  fillSelect($("sentence-field"), INIT.fields || [], cfg.sentence_field || "", "(none)");
   $("split").checked = !!cfg.split_mature_learning;
   $("trad").checked = !!cfg.normalize_trad;
   $("mode").addEventListener("change", updateTradToggle);
   buildDeckList();
+  refreshFieldSelects(cfg.target_field || "", cfg.sentence_field || "", true);
   updateTradToggle();
 
   // ----------------------------------------------------------------- analyze

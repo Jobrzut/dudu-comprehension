@@ -134,6 +134,40 @@ def _build_base_search(col: Any, decks: Iterable[str] | None, field_name: str) -
     return col.build_search_string(*nodes)
 
 
+def choose_notetype(
+    note_mids: Iterable[int], models: Iterable[dict[str, Any]], field_name: str
+) -> int | None:
+    """Most common notetype id among ``note_mids`` that has ``field_name``.
+
+    Falls back to the first model with that field when no note matches.
+    """
+    with_field = [
+        m["id"] for m in models if any(f["name"] == field_name for f in m["flds"])
+    ]
+    allowed = set(with_field)
+    counts: dict[int, int] = {}
+    for mid in note_mids:
+        if mid in allowed:
+            counts[mid] = counts.get(mid, 0) + 1
+    if counts:
+        return max(counts, key=lambda m: counts[m])
+    return with_field[0] if with_field else None
+
+
+def pick_notetype_for_field(
+    col: Any, decks: Iterable[str] | None, field_name: str
+) -> int | None:
+    """Notetype to use for new cards: the one most used in ``decks`` whose
+    ``field_name`` is filled in. Must be called on the main thread or in an op."""
+    if not field_name:
+        return None
+    from anki.utils import ids2str
+
+    nids = col.find_notes(_build_base_search(col, decks, field_name))
+    mids = col.db.list(f"select mid from notes where id in {ids2str(nids)}") if nids else []
+    return choose_notetype(mids, col.models.all(), field_name)
+
+
 def _collect_terms(
     col: Any,
     query: str,

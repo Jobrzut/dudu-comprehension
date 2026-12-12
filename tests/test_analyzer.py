@@ -3,6 +3,7 @@ import unittest
 from analyzer import (
     VocabIndex,
     analyze,
+    choose_notetype,
     lookup_key,
     result_to_payload,
     sentence_spans,
@@ -118,3 +119,20 @@ class TestCompoundSplit(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+class TestChooseNotetype(unittest.TestCase):
+    MODELS = [
+        {"id": 1, "flds": [{"name": "Front"}, {"name": "Back"}]},
+        {"id": 2, "flds": [{"name": "Hanzi"}, {"name": "Sentence"}]},
+        {"id": 3, "flds": [{"name": "Hanzi"}, {"name": "Pinyin"}]},
+    ]
+
+    def test_most_common_with_field(self):
+        self.assertEqual(choose_notetype([2, 3, 3, 1, 1, 1], self.MODELS, "Hanzi"), 3)
+
+    def test_fallback_to_any_model_with_field(self):
+        self.assertEqual(choose_notetype([1, 1], self.MODELS, "Hanzi"), 2)
+        self.assertEqual(choose_notetype([], self.MODELS, "Hanzi"), 2)
+
+    def test_no_model_has_field(self):
+        self.assertIsNone(choose_notetype([1, 2], self.MODELS, "Meaning"))

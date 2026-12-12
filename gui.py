@@ -21,6 +21,7 @@ from .analyzer import (
     analyze,
     build_vocab_index,
     decks_from_config,
+    pick_notetype_for_field,
     result_to_payload,
 )
 
@@ -88,12 +89,33 @@ class DuduDialog(QDialog):
 
     def _initial_state(self) -> dict[str, Any]:
         col = mw.col
-        decks = sorted(d.name for d in col.decks.all_names_and_ids())
+        deck_names = {d.id: d.name for d in col.decks.all_names_and_ids()}
+        decks = sorted(deck_names.values())
         fields: set[str] = set()
+        model_fields: dict[int, list[str]] = {}
         for model in col.models.all():
-            fields.update(f["name"] for f in model["flds"])
+            names = [f["name"] for f in model["flds"]]
+            model_fields[model["id"]] = names
+            fields.update(names)
+
+        # Fields per deck, rolled up to parents ("deck:A" also matches "A::B").
+        per_deck: dict[str, set[str]] = {}
+        for did, mid in col.db.all(
+            "select distinct c.did, n.mid from cards c join notes n on c.nid = n.id"
+        ):
+            name = deck_names.get(did)
+            if name is None:
+                continue
+            parts = name.split("::")
+            for i in range(1, len(parts) + 1):
+                per_deck.setdefault("::".join(parts[:i]), set()).update(
+                    model_fields.get(mid, [])
+                )
         return {
             "decks": decks,
+            "deck_fields": {
+                d: sorted(f, key=str.casefold) for d, f in per_deck.items()
+            },
             "fields": sorted(fields, key=str.casefold),
             "modes": list(MODES),
             "config": _get_config(),
@@ -193,31 +215,41 @@ class DuduDialog(QDialog):
     def _add_card(self, word: str, sentence: str) -> None:
         if not word:
             return
+        col = mw.col
         cfg = self._last_cfg or _get_config()
         target = cfg.get("target_field", "")
         sentence_field = cfg.get("sentence_field", "")
+        decks = decks_from_config(cfg)
 
-        addcards = aqt.dialogs.open("AddCards", mw)
-        editor = addcards.editor
-        note = editor.note
-        if note is None:
-            return
-
-        filled = []
-        if target and target in note:
-            note[target] = html.escape(word)
-            filled.append(target)
-        if sentence and sentence_field and sentence_field in note:
-            note[sentence_field] = html.escape(sentence)
-            filled.append(sentence_field)
-
-        if not filled:
+        mid = pick_notetype_for_field(col, decks, target)
+        if mid is None:
             tooltip(
-                f"Current note type has no “{target}” field — pick a matching "
-                "note type in Add Cards.",
-                parent=addcards,
+                f"No note type has a “{target}” field — choose another word field.",
+                parent=self,
             )
             return
+        deck_id = col.decks.id_for_name(decks[0]) if decks else None
+
+        def fill(note: Any) -> None:
+            note[target] = html.escape(word)
+            if sentence and sentence_field and sentence_field in note:
+                note[sentence_field] = html.escape(sentence)
+
+        addcards = aqt.dialogs.open("AddCards", mw)
+        if hasattr(addcards, "set_note"):
+            note = col.new_note(col.models.get(mid))
+            fill(note)
+            addcards.set_note(note, deck_id or None)
+            return
+
+        # Older Anki: switch the choosers, then fill the editor's note.
+        addcards.notetype_chooser.selected_notetype_id = mid
+        if deck_id:
+            addcards.deck_chooser.selected_deck_id = deck_id
+        editor = addcards.editor
+        if editor.note is None or target not in editor.note:
+            return
+        fill(editor.note)
         load = getattr(editor, "loadNote", None) or getattr(editor, "load_note")
         load()
 
